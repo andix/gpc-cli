@@ -1,0 +1,43 @@
+{
+  "$comment": "Example (Charging Animation): AdMob banner, no sign-in, no payments, audience 13+. Copy to declarations/<pkg>.json",
+  "privacyPolicy": "https://example.com/privacy/",
+  "ads": true,
+  "signIn": false,
+  "adId": [
+    "Advertising or marketing",
+    "Analytics",
+    "Fraud prevention, security and compliance"
+  ],
+  "government": false,
+  "financial": false,
+  "health": false,
+  "trader": true,
+  "targetAudience": {
+    "ages": [
+      "13-15",
+      "16-17",
+      "18 and over"
+    ],
+    "appealsToChildren": false
+  },
+  "contentRating": {
+    "email": "auto",
+    "category": "All other app types",
+    "acceptIarcTerms": true,
+    "default": "No",
+    "answers": {}
+  },
+  "dataSafety": {
+    "preset": "admob"
+  },
+  "storeSettings": {
+    "category": "Personalisation",
+    "email": "auto",
+    "website": "https://example.com/privacy/",
+    "externalMarketing": true
+  },
+  "checkboxes": {
+    "$comment": "any other tick box: label text (or /regex/) -> true|false; certification boxes need the developer's confirmation"
+  },
+  "$comment_children": "for ages under 13 add to targetAudience: certifyChildrenLaws, certifyFamilyAds (developer confirms), expertApproved true|false"
+}

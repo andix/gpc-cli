@@ -1,0 +1,22 @@
+node_modules/
+# data per app & hasil kerja: tetap lokal, jangan masuk repo publik
+store/
+declarations/
+data-safety/
+*.png
+*.jpg
+*.log
+# rahasia (jaga-jaga)
+*.json.bak
+.env
+*.env
+*.key
+*.pem
+*.p12
+*.jks
+*.keystore
+service-account*.json
+play-console*.json
+credentials*.json
+cookies*
+chrome-profile/

@@ -1,0 +1,16 @@
+{
+  "description": "Google Mobile Ads SDK (AdMob) + UMP consent, no user accounts. Per Google's data safety guidance for the Mobile Ads SDK: approximate location (IP), app interactions, crash logs, diagnostics and device/advertising IDs are collected and shared for advertising, analytics and fraud prevention.",
+  "answers": {
+    "PSL_DATA_COLLECTION_COLLECTS_PERSONAL_DATA": "true",
+    "PSL_DATA_COLLECTION_ENCRYPTED_IN_TRANSIT": "true",
+    "PSL_SUPPORTED_ACCOUNT_CREATION_METHODS": ["PSL_ACM_NONE"],
+    "PSL_SUPPORT_DATA_DELETION_BY_USER": ["DATA_DELETION_NO"]
+  },
+  "dataTypes": {
+    "PSL_APPROX_LOCATION": { "collected": true, "shared": true, "ephemeral": false, "required": true, "purposes": ["PSL_ADVERTISING", "PSL_ANALYTICS", "PSL_FRAUD_PREVENTION_SECURITY"] },
+    "PSL_USER_INTERACTION": { "collected": true, "shared": true, "ephemeral": false, "required": true, "purposes": ["PSL_ADVERTISING", "PSL_ANALYTICS", "PSL_FRAUD_PREVENTION_SECURITY"] },
+    "PSL_CRASH_LOGS": { "collected": true, "shared": true, "ephemeral": false, "required": true, "purposes": ["PSL_ANALYTICS", "PSL_FRAUD_PREVENTION_SECURITY"] },
+    "PSL_PERFORMANCE_DIAGNOSTICS": { "collected": true, "shared": true, "ephemeral": false, "required": true, "purposes": ["PSL_ADVERTISING", "PSL_ANALYTICS", "PSL_FRAUD_PREVENTION_SECURITY"] },
+    "PSL_DEVICE_ID": { "collected": true, "shared": true, "ephemeral": false, "required": true, "purposes": ["PSL_ADVERTISING", "PSL_ANALYTICS", "PSL_FRAUD_PREVENTION_SECURITY"] }
+  }
+}

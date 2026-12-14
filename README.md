@@ -1,0 +1,65 @@
+# gpc-cli
+
+Headless automation for the parts of **Google Play Console**, **AdMob** and **AdSense** that the official
+Play Developer API does not cover: publishing ready changes, sending changes for review, managed publishing,
+App content declarations, Data safety, store listing graphics, creating apps, AdMob apps/ad units and AdSense sites/units.
+
+It drives a real Google Chrome with Playwright, using a Chrome profile you sign in to once by hand.
+For uploads and track assignment it works alongside the `gpc` CLI CLI / Play Developer API.
+
+## Requirements
+
+- Linux, Node.js 20+, Google Chrome (`/usr/bin/google-chrome`, or set `GPC_PUBLISH_CHROME`)
+- Python 3 + Pillow (only for `listing frame`)
+- `npm install`
+
+## Sign in (once)
+
+```bash
+./run.sh login
+```
+
+A normal Chrome window opens. Sign in to the Google account that owns the Play developer account
+(type the password yourself). The session is stored in `~/.config/gpc-cli/chrome-profile/` on your machine;
+nothing is stored in this folder. **Never commit that profile**: it holds your Google session cookies.
+
+## Common commands
+
+```bash
+./run.sh status [pkg...]          # what is in review / ready to publish
+./run.sh publish [pkg...]         # publish ready changes
+./run.sh review [pkg...]          # send unsent changes for review (--restart-review to replace a running review)
+./run.sh managed on|off <pkg...|--all>
+./run.sh issues [pkg...]          # policy issues with evidence
+./run.sh setup <pkg>              # what is still missing before release
+./run.sh create --name "App" --package com.example.app --accept-declarations [--dry-run]
+./run.sh content <pkg> [--scan|--status|--only a,b]   # App content from declarations/<pkg>.json
+./run.sh ds-fix <pkg> [preset]    # Data safety from presets/<preset>.json
+./run.sh listing help             # titles, descriptions, images, framed screenshots
+./run.sh admob list | units <pkg> | setup <pkg> --formats banner,rewarded
+./run.sh adsense sites | check <domain> | add-site|verify|request-review <domain> | units | create-unit --name n
+```
+
+Extra options: `--headed` (show the browser), `--dry-run`, `--json`, `--refresh`.
+
+## Per-app data (kept local, git-ignored)
+
+| Folder | Contents |
+|---|---|
+| `declarations/<pkg>.json` | App content answers (start from `presets/declarations-example.json`) |
+| `data-safety/` | Exported / generated Data safety CSVs |
+| `store/<pkg>/` | Raw captures, `captions.json`, generated listing images |
+
+Checkboxes that make a legal statement (for example children's privacy law certification) are only ticked
+when your declarations file says so; the tool stops instead of ticking them on its own.
+
+## Security
+
+- No credentials live in this repository. Google sign-in is the local Chrome profile; the `gpc` CLI uses its own
+  service-account file outside this folder.
+- `.gitignore` excludes per-app data, images, keys, keystores and credential files.
+
+## Disclaimer
+
+Not affiliated with Google. Play Console / AdMob / AdSense pages change; selectors may need updating.
+Use on your own accounts and follow Google's terms of service.
