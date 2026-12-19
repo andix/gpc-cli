@@ -1,7 +1,7 @@
 {
   "name": "gpc-cli",
   "version": "1.0.0",
-  "description": "Headless Google Play Console, AdMob and AdSense automation (Playwright + Chrome)",
+  "description": "Headless Google Play Console (Publishing API + Chrome), AdMob and AdSense automation",
   "scripts": {},
   "keywords": [],
   "author": "",

@@ -10,6 +10,11 @@
 #   ./run.sh issues [pkg...]     policy issues / rejections with evidence and how to fix
 #   ./run.sh create --name "App" --package com.x.y [--lang en-GB] [--game] [--paid] --accept-declarations [--dry-run]
 #   ./run.sh admob list | units <pkg> | setup <pkg> --formats banner,rewarded [--out admob.properties]
+#   ./run.sh admob sensitive [block-all]   sensitive ad categories (account-wide), block every allowed one
+#   ./run.sh firebase list | apps <project> | create --name n [--project-id id] [--analytics] [--gemini]
+#   ./run.sh firebase add-android <project> --package com.x.y [--name n] [--out google-services.json] | config <project> --package p --out f
+#   ./run.sh firebase rtdb-create <project> [--location asia-southeast1] | sa-key <project> --out key.json
+#   ./run.sh firebase sha <project> --package p --add SHA | auth-google <project>
 #   ./run.sh adsense sites | check <domain> | add-site|verify|request-review <domain> | units | create-unit --name n [--type display]
 #   ./run.sh rollout <pkg> [--tracks alpha,beta,production]   confirm draft releases, then ./run.sh review <pkg>
 #   ./run.sh listing <cmd> <pkg> ...  app name, descriptions, graphics (./run.sh listing help)
@@ -53,6 +58,7 @@ case "$cmd" in
   listing) exec "${CLI[@]}" listing "$@" ;;
   create)  exec "${CLI[@]}" create "$@" ;;
   admob)   exec "${CLI[@]}" admob "$@" ;;
+  firebase) exec "${CLI[@]}" firebase "$@" ;;
   adsense) exec "${CLI[@]}" adsense "$@" ;;
   rollout) exec "${CLI[@]}" rollout "$@" ;;
   content) p="$1"; shift; f="$DIR/declarations/$p.json"

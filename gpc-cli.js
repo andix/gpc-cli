@@ -12,12 +12,18 @@
 //   gpc-cli data-safety-export <pkg> [--out file.csv]   download the Data safety form as CSV
 //   gpc-cli data-safety-update <pkg> --file file.csv    upload a Data safety CSV (through gpc / Publishing API)
 //   gpc-cli create --name "App" --package com.x.y [--lang en-GB] [--game] [--paid] --accept-declarations [--dry-run]
+//   gpc-cli firebase list | apps <project> | create --name n [--project-id id] [--analytics] [--gemini]
+//   gpc-cli firebase add-android <project> --package com.x.y [--name n] [--out google-services.json] | config <project> --package p --out f
 //   gpc-cli contact-email <pkg...> [--email e]  set the app contact e-mail (default: signed-in account)
 //   gpc-cli app-content <pkg> --file decl.json [--only a,b] [--dry-run] | --status | --scan   App content declarations (--scan: every tick box and its config key)
 //   gpc-cli track-setup <pkg> --track internal|alpha|beta|production [--countries all|ID,US] [--testers "list"]   track countries + testers
 //   gpc-cli setup-status <pkg>         dashboard checklist: what is still needed before the app can be released
 //   gpc-cli release <pkg> --aab app.aab [--mapping mapping.txt] [--notes notes.json] [--version-code N] [--tracks internal,alpha,beta,production] [--release-status draft|completed] [--dry-run]
 //                                      upload once to internal, then assign to the other tracks (refuses AABs with AdMob test IDs)
+//                                     [--in-app-update-priority 0-5] [--notes-text "text"]  (5 = mandatory update; text = en-US notes for every track)
+//   gpc-cli release-batch --file releases.json [--release-status completed] [--in-app-update-priority 5] [--dry-run]
+//                                     many apps in one go: [{"pkg":"com.x.y","aab":"app.aab","mapping":"mapping.txt","notes":"text"}, ...]
+//   gpc-cli form-factor <pkg> [--add tv|wear|auto|xr|pc] [--track shared|dedicated] [--dry-run]   list / add form factors (Android TV, Wear OS, ...)
 //   gpc-cli rollout <pkg> [--tracks alpha,beta,production] [--notes notes.json] [--dry-run]
 //                                      confirm draft releases (release notes, preview checks, Save), then use send-review
 //   gpc-cli listing <init|set|add-image|copy-images|check|push> <pkg> ...   app name, descriptions, graphics (gpc-cli listing help)
@@ -52,8 +58,8 @@ const flag = n => { const i = argv.indexOf(n); if (i < 0) return false; argv.spl
 const opt = n => { const i = argv.indexOf(n); if (i < 0) return null; const v = argv[i + 1]; argv.splice(i, 2); return v; };
 const DRY = flag('--dry-run'), HEADED = flag('--headed'), JSONOUT = flag('--json'), REFRESH = flag('--refresh'), ALL = flag('--all');
 const RESTART = flag('--restart-review');
-const devOpt = opt('--developer'), OUT = opt('--out'), FILE = opt('--file'), PRESET = opt('--preset'), NAME = opt('--name'), EMAIL = opt('--email'), PACKAGE = opt('--package'), LANG = opt('--lang'), ONLY = opt('--only'), TRACK = opt('--track'), COUNTRIES = opt('--countries'), TESTERS = opt('--testers'), AAB = opt('--aab'), MAPPING = opt('--mapping'), TRACKS = opt('--tracks'), RSTATUS = opt('--release-status'), VCODE = opt('--version-code'), FORMATS = opt('--formats'), NOTES = opt('--notes'), PREFIX = opt('--prefix'), ATYPE = opt('--type');
-const STATUS = flag('--status'), SCAN = flag('--scan'), GAME = flag('--game'), PAID = flag('--paid'), ACCEPT = flag('--accept-declarations'), UNLISTED = flag('--unlisted');
+const devOpt = opt('--developer'), OUT = opt('--out'), FILE = opt('--file'), PRESET = opt('--preset'), NAME = opt('--name'), EMAIL = opt('--email'), PACKAGE = opt('--package'), LANG = opt('--lang'), ONLY = opt('--only'), TRACK = opt('--track'), COUNTRIES = opt('--countries'), TESTERS = opt('--testers'), AAB = opt('--aab'), MAPPING = opt('--mapping'), TRACKS = opt('--tracks'), RSTATUS = opt('--release-status'), VCODE = opt('--version-code'), FORMATS = opt('--formats'), NOTES = opt('--notes'), PREFIX = opt('--prefix'), ATYPE = opt('--type'), PROJECT_ID = opt('--project-id'), LOCATION = opt('--location'), ADD = opt('--add'), PRIORITY = opt('--in-app-update-priority'), NOTES_TEXT = opt('--notes-text');
+const NOTSENT = flag('--changes-not-sent-for-review'), VALIDATE = flag('--validate-only'), STATUS = flag('--status'), SCAN = flag('--scan'), GAME = flag('--game'), PAID = flag('--paid'), ACCEPT = flag('--accept-declarations'), UNLISTED = flag('--unlisted'), ANALYTICS = flag('--analytics'), GEMINI = flag('--gemini');
 const cmd = argv.shift(); const pkgs = argv;
 
 fs.mkdirSync(CONF_DIR, { recursive: true });
@@ -62,6 +68,7 @@ const save = () => fs.writeFileSync(CONF, JSON.stringify(conf, null, 2));
 if (devOpt) { conf.developer = devOpt; save(); }
 const log = (...a) => { if (!JSONOUT) console.log(...a); };
 const die = (m, code = 1) => { console.error('gpc-cli: ' + m); process.exit(code); };
+const api = require('./playapi').init({ conf, die });   // Play Developer API (service account); no external gpc needed
 
 function usage() {
   console.log(fs.readFileSync(__filename, 'utf8').split('\n').slice(1, 30).map(l => l.replace(/^\/\/ ?/, '')).join('\n'));
@@ -411,8 +418,8 @@ async function createApp(page, dev) {
   conf.apps = { ...(conf.apps || {}), [PACKAGE]: { id, name: NAME } }; save();
   log(`  ✓ created ${summary}\n    ${page.url().replace('/u/0/', '/')}`);
   const email = await accountEmail(page);
-  const r = spawnSync('gpc', ['-a', PACKAGE, 'apps', 'update', '--email', email], { encoding: 'utf8' });
-  log(r.status === 0 ? `  ✓ contact e-mail set to ${email}` : `  ! could not set contact e-mail (run: gpc -a ${PACKAGE} apps update --email ${email})`);
+  try { await api.details(PACKAGE, { email }); log(`  ✓ contact e-mail set to ${email}`); }
+  catch (e) { log(`  ! could not set contact e-mail (${e.message}); run: gpc-cli contact-email ${PACKAGE}`); }
   return { id };
 }
 
@@ -430,13 +437,42 @@ async function main() {
   }
   if (cmd === 'data-safety-update') {
     if (pkgs.length !== 1 || !FILE) die('usage: data-safety-update <pkg> --file file.csv');
-    const args = ['data-safety', 'update', '--app', pkgs[0], '--file', FILE]; if (DRY) args.push('--dry-run');
-    log('gpc ' + args.join(' '));
-    const rc = await new Promise(res => spawn('gpc', args, { stdio: 'inherit' }).on('exit', res));
+    log(`■ data safety ${pkgs[0]}${DRY ? ' (dry run)' : ''}: ${FILE}`);
+    if (DRY) { log('  (nothing sent)'); process.exit(0); }
+    try { await api.dataSafety(pkgs[0], fs.readFileSync(FILE, 'utf8')); log('  ✓ data safety form updated'); } catch (e) { die(e.message, 2); }
+    process.exit(0);
+  }
+  if (cmd === 'release-batch') {
+    if (!FILE) die('usage: release-batch --file releases.json [--release-status completed] [--in-app-update-priority 5] [--tracks ...] [--dry-run]');
+    const list = JSON.parse(fs.readFileSync(FILE, 'utf8')); const base = path.dirname(path.resolve(FILE)); let bad = 0;
+    for (const e of list) {
+      const a = ['release', e.pkg, '--aab', path.resolve(base, e.aab)];
+      if (e.mapping) a.push('--mapping', path.resolve(base, e.mapping));
+      const notes = e.notes || NOTES_TEXT; if (notes) a.push('--notes-text', notes);
+      const tr = e.tracks || TRACKS; if (tr) a.push('--tracks', tr);
+      const rs = e.releaseStatus || RSTATUS; if (rs) a.push('--release-status', rs);
+      const pr = e.priority != null ? String(e.priority) : PRIORITY; if (pr) a.push('--in-app-update-priority', pr);
+      if (DRY) a.push('--dry-run');
+      const rc = await new Promise(res => spawn(process.execPath, [__filename, ...a], { stdio: 'inherit' }).on('exit', res));
+      if (rc) { bad++; log(`✗ ${e.pkg} failed (exit ${rc}); continuing`); }
+    }
+    log(bad ? `release-batch: ${bad} of ${list.length} failed` : `release-batch: all ${list.length} released`);
+    process.exit(bad ? 2 : 0);
+  }
+  if (cmd === 'tracks') {
+    if (!pkgs.length) die('usage: tracks <pkg...>   (release state of internal/alpha/beta/production)');
+    let rc = 0;
+    for (const p of pkgs) {
+      try {
+        const t = await api.tracks(p); log(`■ ${p}`);
+        for (const x of t) for (const r of (x.releases || [])) log(`  ${x.track.padEnd(11)} ${(r.status || '').padEnd(11)} ${(r.versionCodes || []).join(',').padEnd(8)}${r.inAppUpdatePriority ? ' priority ' + r.inAppUpdatePriority : ''}${r.userFraction ? ' ' + r.userFraction * 100 + '%' : ''}`);
+        if (!t.length) log('  (no releases)');
+      } catch (e) { rc = 2; log(`✗ ${p}: ${e.message}`); }
+    }
     process.exit(rc);
   }
   if (cmd === 'release') {
-    if (pkgs.length !== 1 || !AAB) die('usage: release <pkg> --aab app.aab [--mapping m.txt] [--tracks internal,alpha,beta,production] [--release-status draft|completed] [--dry-run]');
+    if (pkgs.length !== 1 || !AAB) die('usage: release <pkg> --aab app.aab [--mapping m.txt] [--tracks internal,alpha,beta,production] [--release-status draft|completed] [--in-app-update-priority 0-5] [--notes notes.json | --notes-text "..."] [--validate-only] [--dry-run]');
     const pkg = pkgs[0], aab = path.resolve(AAB);
     if (!fs.existsSync(aab)) die('no such file ' + aab);
     // guard: never ship Google's sample AdMob IDs
@@ -447,37 +483,30 @@ async function main() {
     const appId = (man.stdout.match(/ca-app-pub-\d+~\d+/) || [])[0];
     const pkgInAab = (man.stdout.match(new RegExp(pkg.replace(/\./g, '\\.'))) || [])[0];
     if (!pkgInAab) die(`${path.basename(aab)} is not ${pkg}`);
-    log(`■ release ${pkg}${DRY ? ' (dry run)' : ''}: ${path.basename(aab)}${appId ? ' · AdMob ' + appId : ' · no AdMob app ID in manifest'}`);
+    log(`■ release ${pkg}${DRY ? ' (dry run)' : ''}: ${path.basename(aab)} (${(fs.statSync(aab).size / 1048576).toFixed(1)} MB)${appId ? ' · AdMob ' + appId : ' · no AdMob app ID in manifest'}`);
     const tracks = (TRACKS || 'internal,alpha,beta,production').split(',').map(t => t.trim());
-    // a never-published app only accepts draft releases outside internal testing
-    const st = RSTATUS || null;
-    const run = (args) => { if (DRY) args.push('--dry-run'); const r = spawnSync('gpc', ['-a', pkg, ...args, '--yes'], { encoding: 'utf8' }); const out = (r.stdout + r.stderr).split('\n').filter(l => l && !/ConcurrentEdit|trace-warnings|^\s*$/.test(l)); return { ok: r.status === 0, out }; };
-    const first = tracks[0];
-    // release notes: --notes notes.json or store/<pkg>/release-notes.json ({"en-GB": "...", "id": "..."})
-    const nf = NOTES || path.join(__dirname, 'store', pkg, 'release-notes.json');
-    let notesDir = null;
-    if (fs.existsSync(nf)) {
-      const notes = JSON.parse(fs.readFileSync(nf, 'utf8'));
-      notesDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gpc-notes-'));
-      for (const [l, t] of Object.entries(notes)) { if (t.length > 500) die(`release notes ${l} are ${t.length} chars (max 500)`); fs.writeFileSync(path.join(notesDir, l + '.txt'), t.trim()); }
-      log(`  release notes: ${Object.keys(notes).join(', ')} (${path.relative(process.cwd(), nf) || nf})`);
-    } else if (NOTES) die('notes file not found: ' + NOTES);
-    const up = ['releases', 'upload', aab, '--track', first]; if (MAPPING) up.push('--mapping', path.resolve(MAPPING)); if (notesDir) up.push('--notes-dir', notesDir); if (st || first !== 'internal') up.push('--status', st || 'draft');
-    let r = run(up); r.out.slice(-4).forEach(l => log('  ' + l));
-    if (!r.ok) die('upload failed', 2);
-    // versionCode: from the upload output, else --version-code
-    let code = ((r.out.join('\n').match(/version ?code\D{0,20}(\d+)/i) || [])[1]) || VCODE;
-    if (!code && !DRY) {
-      // newer gpc prints a table without "versionCode": read the highest code on the first track instead
-      const st = spawnSync('gpc', ['-a', pkg, 'releases', 'status', '-j'], { encoding: 'utf8' });
-      try { const rel = JSON.parse(st.stdout).filter(x => x.track === first).flatMap(x => x.versionCodes || []).map(Number); if (rel.length) code = String(Math.max(...rel)); } catch (e) { /* fall through to the manual hint */ }
-    }
-    for (const t of tracks.slice(1)) {
-      if (!code) { log(`  ! versionCode unknown; assign manually: gpc -a ${pkg} releases assign <versionCode> --track ${t} --status draft --yes`); continue; }
-      // with notes: promote from the first track and copy its notes (gpc cannot set notes on an assign)
-      r = notesDir ? run(['releases', 'promote', '--from', first, '--to', t, '--copy-notes-from', first, '--status', st || 'draft'])
-                   : run(['releases', 'assign', String(code), '--track', t, '--status', st || 'draft']);
-      log(`  ${r.ok ? '✓' : '✗'} ${t}: ${r.out.slice(-1)[0] || ''}`);
+    const st = RSTATUS || null;   // a never-published app only accepts draft releases outside internal testing
+    // release notes: --notes-text "..." (en-US) or --notes notes.json / store/<pkg>/release-notes.json ({"en-GB": "...", "id": "..."})
+    let notes = null; const nf = NOTES || path.join(__dirname, 'store', pkg, 'release-notes.json');
+    if (NOTES_TEXT) notes = { 'en-US': NOTES_TEXT.trim() };
+    else if (fs.existsSync(nf)) notes = JSON.parse(fs.readFileSync(nf, 'utf8'));
+    else if (NOTES) die('notes file not found: ' + NOTES);
+    if (notes) for (const [l, t] of Object.entries(notes)) if (t.length > 500) die(`release notes ${l} are ${t.length} chars (max 500)`);
+    if (notes) log(`  release notes: ${Object.keys(notes).join(', ')}`);
+    if (MAPPING && !fs.existsSync(MAPPING)) die('no such mapping file ' + MAPPING);
+    const statusOf = (t, i) => (i === 0 && !st) ? 'completed' : (st || 'draft');
+    if (DRY) { tracks.forEach((t, i) => log(`  would set ${t}: ${statusOf(t, i)}${PRIORITY ? ', update priority ' + PRIORITY : ''}`)); process.exit(0); }
+    try {
+      await api.edit(pkg, async id => {
+        log('  uploading bundle...');
+        const code = await api.bundle(pkg, id, aab); log(`  ✓ uploaded as versionCode ${code}`);
+        if (MAPPING) { await api.mapping(pkg, id, code, path.resolve(MAPPING)); log('  ✓ mapping uploaded'); }
+        for (const [i, t] of tracks.entries()) { await api.setTrack(pkg, id, t, { codes: [code], status: statusOf(t, i), notes, priority: PRIORITY, fraction: null }); log(`  ✓ ${t}: ${statusOf(t, i)}`); }
+      }, { notSent: !!NOTSENT, validate: !!VALIDATE, commit: !VALIDATE });
+      log(VALIDATE ? '  ✓ validated by Google; nothing committed' : '  ✓ committed');
+    } catch (e) {
+      if (/already been used/i.test(e.message)) log('  ! this versionCode is already in Play: raise versionCode in the project and rebuild the AAB');
+      die('release failed: ' + e.message, 2);
     }
     process.exit(0);
   }
@@ -526,6 +555,18 @@ async function main() {
     finally { await ctx.close(); }
     process.exit(0);
   }
+  if (cmd === 'form-factor' || cmd === 'form-factors') {
+    if (pkgs.length !== 1) die('usage: form-factor <pkg> [--add tv|wear|auto|xr|pc] [--track shared|dedicated] [--dry-run]');
+    const { ctx, page } = await open();
+    try {
+      const dev = await developerId(page); const apps = await appMap(page, dev); const app = apps[pkgs[0]];
+      if (!app) die(pkgs[0] + ' not found in Play Console (try --refresh)');
+      const r = await require('./formfactor')({ log, DRY, goto })(pkgs[0], { page, base: `${BASE}/${dev}/app/${app.id}`, add: ADD, track: TRACK });
+      if (JSONOUT) console.log(JSON.stringify(r, null, 2));
+    } catch (e) { const f = path.join(CONF_DIR, 'error-form-factor.png'); await page.screenshot({ path: f }).catch(() => {}); die(e.message.split('\n')[0] + ` (screenshot ${f})`, 2); }
+    finally { await ctx.close(); }
+    process.exit(0);
+  }
   if (cmd === 'rollout') {
     if (pkgs.length !== 1) die('usage: rollout <pkg> [--tracks alpha,beta,production] [--notes notes.json] [--dry-run]');
     let notes = null;
@@ -553,6 +594,17 @@ async function main() {
         unlisted: UNLISTED, formats: FORMATS, prefix: PREFIX, out: OUT }, { page });
       if (JSONOUT) console.log(JSON.stringify(r, null, 2));
     } catch (e) { const f = path.join(CONF_DIR, 'error-admob.png'); await page.screenshot({ path: f, fullPage: true }).catch(() => {}); die(e.message.split('\n')[0] + ` (screenshot ${f})`, 2); }
+    finally { await ctx.close(); }
+    process.exit(0);
+  }
+  if (cmd === 'firebase') {
+    const sub = pkgs.shift();
+    const { ctx, page } = await open();
+    try {
+      const r = await require('./firebase')({ log, die, DRY })(sub, { key: pkgs[0], pkg: PACKAGE, name: NAME, out: OUT,
+        projectId: PROJECT_ID, location: LOCATION, add: ADD, analytics: ANALYTICS, gemini: GEMINI }, { page });
+      if (JSONOUT) console.log(JSON.stringify(r, null, 2));
+    } catch (e) { const f = path.join(CONF_DIR, 'error-firebase.png'); await page.screenshot({ path: f, fullPage: true }).catch(() => {}); die(e.message.split('\n')[0] + ` (screenshot ${f})`, 2); }
     finally { await ctx.close(); }
     process.exit(0);
   }
@@ -591,10 +643,8 @@ async function main() {
     if (!email) { const { ctx, page } = await open(); try { await developerId(page); email = await accountEmail(page); } finally { await ctx.close(); } }
     let rc = 0;
     for (const p of pkgs) {
-      const args = ['-a', p, 'apps', 'update', '--email', email]; if (DRY) args.push('--dry-run');
-      const r = spawnSync('gpc', args, { encoding: 'utf8' });
-      log(r.status === 0 ? `✓ ${p}: contact e-mail ${email}${DRY ? ' (dry run)' : ''}` : `✗ ${p}: ${(r.stderr || r.stdout).split('\n').find(l => /Error/.test(l)) || 'failed'}`);
-      rc = rc || r.status;
+      try { if (!DRY) await api.details(p, { email }); log(`✓ ${p}: contact e-mail ${email}${DRY ? ' (dry run)' : ''}`); }
+      catch (e) { rc = 2; log(`✗ ${p}: ${e.message}`); }
     }
     process.exit(rc);
   }

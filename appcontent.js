@@ -210,9 +210,7 @@ module.exports = function (h) {
       h.applyPreset(src, v.preset, file);
     }
     if (DRY) { log(`    (dry run) would upload ${file}`); return; }
-    const { spawnSync } = require('child_process');
-    const r = spawnSync('gpc', ['-a', pkg, 'data-safety', 'update', '--file', file], { encoding: 'utf8' });
-    if (r.status !== 0) throw new Error('gpc data-safety update failed: ' + (r.stderr || r.stdout).split('\n').filter(l => /Error/.test(l)).join(' '));
+    try { await require('./playapi').shared().dataSafety(pkg, fs.readFileSync(file, 'utf8')); } catch (e) { throw new Error('data safety update failed: ' + e.message); }
     log('    ✓ uploaded ' + path.basename(file));
   }
 

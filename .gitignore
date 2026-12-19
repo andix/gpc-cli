@@ -20,3 +20,5 @@ play-console*.json
 credentials*.json
 cookies*
 chrome-profile/
+google-services.json
+*adminsdk*.json

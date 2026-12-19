@@ -172,6 +172,29 @@ module.exports = ({ log, die, DRY }) => {
       }
       return { app, units: made.map(x => x.u) };
     }
-    throw new Error('usage: admob <list|units|create-app|create-unit|setup> ... (gpc-cli help)');
+    if (sub === 'sensitive') {
+      // Blocking controls > Sensitive categories (account-wide: applies to every app). "admob sensitive" lists,
+      // "admob sensitive block-all" blocks every category still allowed (Families policy: ads in kids apps).
+      await go(page, 'https://admob.google.com/v2/pubcontrols/sensitive-categories');
+      await waitText(page, /Standard categories/);
+      await page.waitForTimeout(3000);
+      const state = () => page.evaluate(() => [...document.querySelectorAll('[role=switch][aria-label^="Block "]')]
+        .map(e => ({ name: e.getAttribute('aria-label').replace(/^Block /, ''), blocked: e.getAttribute('aria-checked') === 'true' })));
+      let cur = await state();
+      if (args.key === 'block-all') {
+        for (const c of cur.filter(c => !c.blocked)) {
+          log(`  block ${c.name}${DRY ? ' (dry run)' : ''}`);
+          if (DRY) continue;
+          await page.locator(`[role=switch][aria-label="Block ${c.name}"]`).click();
+          await page.waitForTimeout(2500);
+        }
+        if (!DRY) { await page.waitForTimeout(3000); await go(page, 'https://admob.google.com/v2/pubcontrols/sensitive-categories'); await waitText(page, /Standard categories/); await page.waitForTimeout(3000); cur = await state(); }
+      }
+      for (const c of cur) log(`  ${c.blocked ? 'BLOCKED' : 'allowed'}  ${c.name}`);
+      const left = cur.filter(c => !c.blocked);
+      if (args.key === 'block-all' && !DRY && left.length) throw new Error('still allowed: ' + left.map(c => c.name).join(', '));
+      return cur;
+    }
+    throw new Error('usage: admob <list|units|create-app|create-unit|setup|sensitive [block-all]> ... (gpc-cli help)');
   };
 };

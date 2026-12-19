@@ -51,7 +51,7 @@ function checkImage(file, type) {
   return errs.map(e => `${path.basename(path.dirname(path.dirname(file)))}/${type}/${path.basename(file)}: ${e}`);
 }
 
-module.exports = function listing(argv, { log, die, DRY }) {
+module.exports = async function listing(argv, { log, die, DRY }) {
   const flag = n => { const i = argv.indexOf(n); if (i < 0) return false; argv.splice(i, 1); return true; };
   const opt = n => { const i = argv.indexOf(n); if (i < 0) return null; const v = argv[i + 1]; argv.splice(i, 2); return v; };
   const sub = argv.shift(), dirOpt = opt('--dir'), lang = opt('--lang'), type0 = opt('--type');
@@ -67,14 +67,8 @@ module.exports = function listing(argv, { log, die, DRY }) {
   const META = path.join(root, 'metadata'), IMG = path.join(root, 'images'), PREVIEW = path.join(root, 'remote-preview');
   const langs = d => fs.existsSync(d) ? fs.readdirSync(d).filter(x => fs.statSync(path.join(d, x)).isDirectory()).sort() : [];
   const imgs = d => fs.existsSync(d) ? fs.readdirSync(d).filter(f => /\.(png|jpe?g)$/i.test(f)).sort() : [];
-  const gpc = (args, quiet) => {
-    log('  $ gpc ' + args.join(' '));
-    const r = spawnSync('gpc', ['-a', pkg, ...args], { encoding: 'utf8' });
-    const out = (r.stdout + r.stderr).split('\n').filter(l => !/ConcurrentEditWarning|trace-warnings/.test(l)).join('\n').trim();
-    if (!quiet && out) log(out.replace(/^/gm, '    '));
-    if (r.status !== 0) die(`gpc failed (exit ${r.status})`);
-    return out;
-  };
+  const A = require('./playapi').shared();
+  const TEXTS = { title: 'title', short_description: 'shortDescription', full_description: 'fullDescription', video: 'video' };
 
   function check() {
     const problems = [];
@@ -98,9 +92,21 @@ module.exports = function listing(argv, { log, die, DRY }) {
     case 'pull': {
       fs.mkdirSync(root, { recursive: true });
       log(`■ ${pkg} → ${root}`);
-      gpc(['listings', 'pull', '--dir', META]);
       fs.rmSync(PREVIEW, { recursive: true, force: true });
-      gpc(['listings', 'images', 'export', '--dir', PREVIEW]);
+      await A.edit(pkg, async id => {
+        for (const L of await A.listings(pkg, id)) {
+          const d = path.join(META, L.language); fs.mkdirSync(d, { recursive: true });
+          for (const [f, k] of Object.entries(TEXTS)) if (L[k]) fs.writeFileSync(path.join(d, f + '.txt'), L[k].trim() + '\n');
+          for (const t of Object.keys(TYPES)) {
+            const list = await A.images(pkg, id, L.language, t).catch(() => []);
+            for (const [i, im] of list.entries()) {   // small previews only: Google's image servers resize with a =w suffix
+              const r = await fetch(im.url + '=w480').catch(() => null); if (!r || !r.ok) continue;
+              const od = path.join(PREVIEW, L.language, t); fs.mkdirSync(od, { recursive: true });
+              fs.writeFileSync(path.join(od, (i + 1) + '.png'), Buffer.from(await r.arrayBuffer()));
+            }
+          }
+        }
+      }, { commit: false });
       for (const l of langs(META)) fs.mkdirSync(path.join(IMG, l), { recursive: true });
       log(`  text: ${META}\n  current graphics (preview only, downscaled): ${PREVIEW}\n  put original graphics in: ${IMG}/<lang>/<type>/  (types: ${Object.keys(TYPES).join(', ')})`);
       return;
@@ -154,17 +160,23 @@ module.exports = function listing(argv, { log, die, DRY }) {
       const p = check().filter(x => !lang || x.startsWith(lang + '/'));
       if (p.length && !FORCE) { p.forEach(x => log('  ✗ ' + x)); die(`${p.length} problem(s); fix them or pass --force`); }
       log(`■ ${pkg}${DRY ? ' (dry run)' : ''}`);
-      if (!IMAGES_ONLY && langs(META).length) {
-        let dir = META;
-        if (lang) { dir = path.join(root, '.push-meta'); fs.rmSync(dir, { recursive: true, force: true }); fs.cpSync(path.join(META, lang), path.join(dir, lang), { recursive: true }); }
-        gpc(['listings', 'push', '--dir', dir, ...(DRY ? ['--dry-run'] : [])]);
-      }
-      if (!TEXT_ONLY && langs(IMG).some(l => langs(path.join(IMG, l)).some(t => imgs(path.join(IMG, l, t)).length))) {
+      const textLangs = IMAGES_ONLY ? [] : langs(META).filter(x => !lang || x === lang);
+      const imgJobs = [];
+      if (!TEXT_ONLY) for (const l of langs(IMG).filter(x => !lang || x === lang)) for (const t of langs(path.join(IMG, l)).filter(x => !type || x === type)) {
         // only language/type folders that hold images are synced, so empty folders never wipe what is on Play
-        for (const l of langs(IMG).filter(x => !lang || x === lang)) for (const t of langs(path.join(IMG, l)).filter(x => !type || x === type)) {
-          if (!imgs(path.join(IMG, l, t)).length) continue;
-          gpc(['listings', 'images', 'sync', '--dir', IMG, '--lang', l, '--type', t, ...(APPEND ? [] : ['--delete']), ...(AI ? ['--ai-generated'] : []), ...(DRY ? ['--dry-run'] : [])]);
-        }
+        const fl = imgs(path.join(IMG, l, t)); if (fl.length) imgJobs.push({ l, t, files: fl.map(f => path.join(IMG, l, t, f)) });
+      }
+      if (AI) log('  note: --ai-generated cannot be sent through the API; mark AI graphics in Play Console');
+      textLangs.forEach(l => log(`  text ${l}`)); imgJobs.forEach(j => log(`  images ${j.l}/${j.t}: ${j.files.length}${APPEND ? ' (append)' : ' (replace)'}`));
+      if (!DRY && (textLangs.length || imgJobs.length)) {
+        await A.edit(pkg, async id => {
+          for (const l of textLangs) {
+            const b = { language: l }, d = path.join(META, l);
+            for (const [f, k] of Object.entries(TEXTS)) { const p = path.join(d, f + '.txt'); if (fs.existsSync(p)) b[k] = fs.readFileSync(p, 'utf8').trim(); }
+            await A.setListing(pkg, id, l, b);
+          }
+          for (const j of imgJobs) { if (!APPEND) await A.deleteImages(pkg, id, j.l, j.t); for (const f of j.files) await A.uploadImage(pkg, id, j.l, j.t, f); }
+        });
       }
       log(DRY ? '  (nothing changed)' : '  ✓ pushed; changes go to review (managed publishing apps: publish with "gpc-cli publish ' + pkg + '")');
       return;

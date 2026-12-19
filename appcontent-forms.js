@@ -83,7 +83,9 @@ module.exports = {
     // a completed rating shows "Start new questionnaire" (its "Edit" only edits the e-mail): keep it unless "redo": true
     if (done.some(l => l === 'Completed') && done.some(l => /^IARC status$/.test(l)) && !v.redo) { u.log('    already rated (IARC status Completed; set "redo": true to answer again)'); return; }
     const newQ = u.button(page, /^\s*(Start new questionnaire|Start questionnaire)\s*$/);
-    if (await newQ.count()) await newQ.first().click(); else if (await start.count()) await start.first().click();
+    // an unfinished questionnaire ("In progress") leaves "Start new questionnaire" disabled: resume it with "Edit"
+    const editB = u.button(page, /^\s*Edit\s*$/);
+    if (await newQ.count() && await newQ.first().isEnabled()) await newQ.first().click(); else if (await editB.count()) await editB.first().click(); else if (await start.count()) await start.first().click();
     else throw new Error('no questionnaire button: ' + done.slice(0, 4).join(' / '));
     await page.waitForTimeout(6000);
     // step 1: category
@@ -181,15 +183,13 @@ module.exports = {
         await u.save(page, 'external-marketing');
       }
     }
-    const args = [];
-    if (v.email) args.push('--email', v.email === 'auto' ? await u.h.accountEmail(page) : v.email);
-    if (v.website) args.push('--website', v.website);
-    if (v.phone) args.push('--phone', v.phone);
-    if (args.length) {
-      if (u.DRY) args.push('--dry-run');
-      const r = require('child_process').spawnSync('gpc', ['-a', pkg, 'apps', 'update', ...args], { encoding: 'utf8' });
-      if (r.status !== 0) throw new Error('gpc apps update failed: ' + (r.stderr || r.stdout).split('\n').filter(l => /Error/.test(l)).join(' '));
-      u.log(`    ✓ contact details ${args.filter(a => !a.startsWith('--')).join(', ')}${u.DRY ? ' (dry run)' : ''}`);
+    const d = {};
+    if (v.email) d.email = v.email === 'auto' ? await u.h.accountEmail(page) : v.email;
+    if (v.website) d.website = v.website;
+    if (v.phone) d.phone = v.phone;
+    if (Object.keys(d).length) {
+      if (!u.DRY) { try { await require('./playapi').shared().details(pkg, d); } catch (e) { throw new Error('contact details update failed: ' + e.message); } }
+      u.log(`    ✓ contact details ${Object.values(d).join(', ')}${u.DRY ? ' (dry run)' : ''}`);
     }
   },
 };
